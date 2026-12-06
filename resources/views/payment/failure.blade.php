@@ -36,17 +36,10 @@
             @endif
 
             <div class="d-flex flex-column flex-sm-row justify-content-center gap-2">
-                @if ($pending || $paymentType === 'license_fee')
-                    {{-- Application still exists: go back to the status page --}}
-                    <a href="{{ route('applicant.status') }}" class="btn btn-green">
-                        <svg class="ic"><use href="#i-search" /></svg>আবেদনের অবস্থা দেখুন
-                    </a>
-                @else
-                    {{-- New application whose fee failed was removed: apply again --}}
-                    <a href="{{ route('applicant.create') }}" class="btn btn-green">
-                        <svg class="ic"><use href="#i-reset" /></svg>নতুন করে আবেদন করুন
-                    </a>
-                @endif
+                <a href="{{ route('applicant.status') }}" class="btn btn-green">
+                    <svg class="ic"><use href="#i-search" /></svg>
+                    {{ !$pending && $paymentType === 'application_fee' ? 'আবেদনের অবস্থা দেখুন ও আবার পেমেন্ট করুন' : 'আবেদনের অবস্থা দেখুন' }}
+                </a>
                 <a href="{{ route('home') }}" class="btn btn-outline-green">
                     <svg class="ic"><use href="#i-home" /></svg>হোম পেজ
                 </a>

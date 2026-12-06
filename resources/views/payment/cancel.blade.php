@@ -25,10 +25,10 @@
 
             <h3 class="mb-2" style="color:#B45309">পেমেন্ট বাতিল করা হয়েছে!</h3>
 
-            @if ($paymentType === 'license_fee')
+           @if ($paymentType === 'license_fee')
                 <p class="text-muted mb-3">আপনি পেমেন্ট বাতিল করেছেন। কোনো টাকা কাটা হয়নি। আপনার আবেদন অপরিবর্তিত আছে, প্রয়োজনে আবার পরিশোধ করতে পারেন।</p>
             @else
-                <p class="text-muted mb-3">আপনি পেমেন্ট বাতিল করেছেন। কোনো টাকা কাটা হয়নি এবং আবেদনটি সংরক্ষণ করা হয়নি। প্রয়োজনে নতুন করে আবেদন করুন।</p>
+                <p class="text-muted mb-3">আপনি পেমেন্ট বাতিল করেছেন। কোনো টাকা কাটা হয়নি। আপনার আবেদনটি সংরক্ষিত আছে। "আবেদনের অবস্থা" পেজ থেকে এনআইডি বা মোবাইল নম্বর দিয়ে অনুসন্ধান করে আবেদন ফি পরিশোধ করুন।</p>
             @endif
 
             @if (!empty($refid))
@@ -36,15 +36,9 @@
             @endif
 
             <div class="d-flex flex-column flex-sm-row justify-content-center gap-2">
-                @if ($paymentType === 'license_fee')
-                    <a href="{{ route('applicant.status') }}" class="btn btn-green">
-                        <svg class="ic"><use href="#i-search" /></svg>আবেদনের অবস্থা দেখুন
-                    </a>
-                @else
-                    <a href="{{ route('applicant.create') }}" class="btn btn-green">
-                        <svg class="ic"><use href="#i-reset" /></svg>নতুন করে আবেদন করুন
-                    </a>
-                @endif
+                <a href="{{ route('applicant.status') }}" class="btn btn-green">
+                    <svg class="ic"><use href="#i-search" /></svg>আবেদনের অবস্থা দেখুন
+                </a>
                 <a href="{{ route('home') }}" class="btn btn-outline-green">
                     <svg class="ic"><use href="#i-home" /></svg>হোম পেজ
                 </a>

@@ -11,9 +11,19 @@ use RuntimeException;
 use phpseclib3\Crypt\PublicKeyLoader;
 use phpseclib3\Crypt\RSA;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\ConnectionException;
 
 class JanataPayService
 {
+    private bool $patient = false;
+
+    /** Allow retries on connection errors. Only for background jobs: a customer must never wait for them. */
+    public function patient(): static
+    {
+        $this->patient = true;
+        return $this;
+    }
     /*
     |--------------------------------------------------------------------------
     | 1. Start a payment
@@ -122,23 +132,27 @@ class JanataPayService
         return $paymentUrl;
     }
 
-
+    /** One place for the connection settings: IPv4 only, longer connect time, optional retry on connection errors. */
+    private function http(bool $retry = false): PendingRequest
+    {
+        $retry = $retry && $this->patient;   // retries only when a background job asked for them
+        
+        return Http::connectTimeout(15)
+            ->timeout((int) config('janatapay.timeout', 30))
+            ->withOptions(['force_ip_resolve' => 'v4'])
+            ->retry($retry ? 3 : 1, 1500, fn ($e) => $e instanceof ConnectionException, throw: false)
+            ->acceptJson()
+            ->asJson();
+    }
     /*
     |--------------------------------------------------------------------------
     | 2. Authenticate with JanataPay
     |--------------------------------------------------------------------------
     */
-
     
     private function getCredentials(): array
     {
-        // DELETE these lines
-        // $cached = Cache::get('janatapay_credentials');
-
-        // if ($cached) {
-        //     return Crypt::decrypt($cached);
-        // }
-
+        
         // Generate a random 256-bit AES key and encode it as Base64.
         $aesKey = base64_encode(random_bytes(32));
 
@@ -158,8 +172,14 @@ class JanataPayService
         // RSA encrypt the Base64 AES key.
         $encryptedAesKey = $this->rsaEncrypt($aesKey);
 
-        $res = Http::timeout(config('janatapay.timeout'))
-            ->acceptJson()->asJson()
+        // $res = Http::timeout(config('janatapay.timeout'))
+        //     ->acceptJson()->asJson()
+        //     ->post(rtrim(config('janatapay.base_url'), '/') . '/jbagg/api/auth', [
+        //         'merchant' => base64_encode(config('janatapay.merchant_uid')),
+        //         'key'      => $encryptedAesKey,
+        //         'data'     => $encryptedData,
+        //     ]);
+        $res = $this->http(true)
             ->post(rtrim(config('janatapay.base_url'), '/') . '/jbagg/api/auth', [
                 'merchant' => base64_encode(config('janatapay.merchant_uid')),
                 'key'      => $encryptedAesKey,
@@ -224,7 +244,8 @@ class JanataPayService
     private function postEncrypted(
         string $endpoint,
         array $payload,
-        string $aesKey
+        string $aesKey,
+        bool $retry = false
     ): array {
         $aesKey = base64_decode($aesKey, true);
         $encryptedData = $this->aesEncrypt(
@@ -242,17 +263,10 @@ class JanataPayService
             $requestBody['accessToken'] = $accessToken;
         }
 
-        // $response = Http::timeout(config('janatapay.timeout'))
-        //     ->acceptJson()
-        //     ->asJson()
-        //     ->post(
-        //         rtrim(config('janatapay.base_url'), '/') . $endpoint,
-        //         $requestBody
-        //     )
-        //     ->throw()
-        //     ->json();
-        $res = Http::timeout(config('janatapay.timeout'))
-            ->acceptJson()->asJson()
+        // $res = Http::timeout(config('janatapay.timeout'))
+        //     ->acceptJson()->asJson()
+        //     ->post(rtrim(config('janatapay.base_url'), '/') . $endpoint, $requestBody);
+        $res = $this->http($retry)
             ->post(rtrim(config('janatapay.base_url'), '/') . $endpoint, $requestBody);
 
         if ($res->failed()) {
@@ -377,14 +391,17 @@ class JanataPayService
         return base64_encode($publicKey->encrypt($plainText));
     }
 
-
+    public function openSession(): array
+    {
+        return $this->getCredentials();
+    }
     /*
     |--------------------------------------------------------------------------
     | 7. Verify payment and save records
     |--------------------------------------------------------------------------
     */
 
-    public function verifyAndSave(string $referenceId): array
+    public function verifyAndSave(string $referenceId, ?array $session = null): array
     {
         $attempt = DB::table('gateway_payment_attempts')
             ->where('reference_id', $referenceId)
@@ -446,7 +463,7 @@ class JanataPayService
             throw new RuntimeException('Payment attempt is missing verification data.');
         }
 
-        $response = $this->callVerify($attempt);
+        $response = $this->callVerify($attempt, $session);
         
         $data = $response['data'] ?? [];
 
@@ -485,7 +502,8 @@ class JanataPayService
             // initiated / sent to gateway / empty / unknown code: not final, touch nothing
             if ($gatewayStatusCode === '' || !in_array($gatewayStatusCode, $final, true)) {
                 DB::table('gateway_payment_attempts')->where('id', $attempt->id)
-                    ->update(['gateway_status_code' => $gatewayStatusCode, 'updated_at' => now()]);
+                    ->update(['gateway_status_code' => $gatewayStatusCode !== '' ? $gatewayStatusCode : $attempt->gateway_status_code,'ft_number' => $ftNumber,
+                    'gateway_response' => json_encode($response), 'updated_at' => now()]);
                 return ['status' => 'pending', 'applicant_id' => $attempt->applicant_id, 'payment_type' => $attempt->payment_type];
             }
 
@@ -523,10 +541,10 @@ class JanataPayService
 
         return $this->result($attempt->id);
     }
-    private function callVerify(object $attempt): array
+    private function callVerify(object $attempt, ?array $session = null): array
     {
         for ($try = 1; $try <= 2; $try++) {
-            $cred = $this->getCredentials();      // always a fresh login now
+            $cred = ($try === 1 && $session) ? $session : $this->getCredentials();
 
             try {
                 return $this->postEncrypted('/jbagg/api/transaction/verify', [
@@ -534,7 +552,7 @@ class JanataPayService
                     'referenceId'      => $attempt->reference_id,
                     'transactionToken' => $attempt->transaction_token,
                     'accessToken'      => $cred['access_token'],
-                ], $cred['aes_key']);
+                ], $cred['aes_key'], true); // true = retry on connection errors
             } catch (RuntimeException $e) {
                 // Retry once only for a token problem; anything else is a real error
                 $tokenProblem = stripos($e->getMessage(), 'expired') !== false
@@ -561,7 +579,36 @@ class JanataPayService
                     throw new RuntimeException('Payment is not successfully verified.');
                 }
                 if ($a->reconciliation_status === 'completed') return;
+                if (!$a->applicant_id) {
+                    throw new RuntimeException('Applicant no longer exists. Payer: ' . ($a->applicant_snapshot ?? 'unknown'));
+                }
 
+                $dupFeeType = match ($a->payment_type) {
+                    'application_fee' => 'application_fee',
+                    'license_fee'     => 'yearly_fee',
+                    default           => null,          // fee_refund: no guard
+                };
+
+                if ($dupFeeType) {
+                    DB::table('applicants')->where('id', $a->applicant_id)->lockForUpdate()->first();
+
+                    $alreadyPaid = DB::table('payment_items')
+                        ->join('payment_infos', 'payment_infos.id', '=', 'payment_items.payment_info_id')
+                        ->where('payment_infos.applicant_id', $a->applicant_id)
+                        ->where('payment_infos.status', 'success')
+                        ->where('payment_infos.type', 'payment')
+                        ->where('payment_items.fee_type', $dupFeeType)
+                        ->exists();
+
+                    if ($alreadyPaid) {
+                        DB::table('gateway_payment_attempts')->where('id', $attemptId)->update([
+                            'reconciliation_status' => 'duplicate',
+                            'reconciliation_error'  => "DUPLICATE: {$dupFeeType} already paid. Refund this payment. Payer: " . ($a->applicant_snapshot ?? 'unknown'),
+                            'updated_at'            => now(),
+                        ]);
+                        return;
+                    }
+                }
                 $now   = now();
                 $items = json_decode($a->items ?? 'null', true);
                 if (!$items) {

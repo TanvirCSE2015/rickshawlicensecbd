@@ -34,6 +34,7 @@ class PaymentController extends Controller
      */
     private function handle(Request $request, string $outcome, JanataPayService $gateway): View
     {
+        set_time_limit(60);
         $refId = trim((string) $request->query('refid', ''));
         if ($refId === '') {
             abort(400, 'Missing payment reference.');
@@ -47,6 +48,7 @@ class PaymentController extends Controller
         // Safe to run again if the user refreshes: verifyAndSave() is idempotent.
         try {
             $result = $gateway->verifyAndSave($refId);
+            Log::info('JanataPay callback', ['ref' => $refId, 'route' => $outcome, 'result' => $result['status'], 'gateway_code' => $result['gateway_status_code'] ?? null]);
         } catch (Throwable $e) {
             // Never log tokens, keys or passwords.
             Log::error('JanataPay callback verification failed', [
@@ -85,21 +87,20 @@ class PaymentController extends Controller
             ]);
         }
 
-        // failed or cancelled: an unpaid new application is removed so the user can apply again
-        if (($result['payment_type'] ?? null) === 'application_fee') {
-            Applicant::find($result['applicant_id'])?->discardUnpaid();
-        }
+        // failed or cancelled: keep the applicant. They can pay again from the status page.
 
         // A cancel click can come back from the gateway as "failed", so use the route as well
         if ($status === 'cancelled' || $outcome === 'cancel') {
-            return view('payment.cancel', ['refid' => $refId,'paymentType' => $result['payment_type'] ?? null,]);
+            return view('payment.cancel', ['refid' => $refId, 'paymentType' => $result['payment_type'] ?? null]);
         }
 
         return view('payment.failure', [
-            'pending' => false,
-            'refid'   => $refId,
+            'pending'     => false,
+            'refid'       => $refId,
             'paymentType' => $result['payment_type'] ?? null,
-            'message' => 'দুঃখিত, আপনার পেমেন্ট সফল হয়নি। অনুগ্রহ করে নতুন করে আবেদন করুন।',
+            'message'     => ($result['payment_type'] ?? null) === 'application_fee'
+                ? 'দুঃখিত, আপনার পেমেন্ট সফল হয়নি। আপনার আবেদনটি সংরক্ষিত আছে। "আবেদনের অবস্থা" পেজে NID বা মোবাইল নম্বর দিয়ে অনুসন্ধান করে আবার আবেদন ফি পরিশোধ করুন।'
+                : 'দুঃখিত, আপনার পেমেন্ট সফল হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
         ]);
     }
 }
