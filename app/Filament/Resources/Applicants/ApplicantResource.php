@@ -12,6 +12,7 @@ use App\Filament\Resources\Applicants\Schemas\ApplicantForm;
 use App\Filament\Resources\Applicants\Schemas\ApplicantInfolist;
 use App\Filament\Resources\Applicants\Tables\ApplicantsTable;
 use App\Models\Applicant;
+use App\Models\ApplicationSetting;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -59,7 +60,9 @@ class ApplicantResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return Applicant::query()->where('status','pending')->count();
+        $settings= ApplicationSetting::latest()->first();
+        // dd($settings);
+        return Applicant::query()->where(['status'=>'pending', 'applicant_year' => $settings->license_year-1])->count();
     }
 
     public static function getNavigationBadgeColor(): string|array|null

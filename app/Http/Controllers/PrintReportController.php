@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Applicant;
+use App\Models\Area;
 use App\Models\Category;
 use App\Models\Payment;
+use App\Models\PaymentInfo;
 use Illuminate\Http\Request;
 
 class PrintReportController extends Controller
@@ -20,7 +22,7 @@ class PrintReportController extends Controller
             ->when($area_id, fn ($query) => $query->where('area_id', $area_id))
             ->when($category_id, fn ($query) => $query->where('category_id', $category_id))
             ->when($application_status, fn ($query) => $query->where('status', $application_status))
-            ->when($year, fn ($query) => $query->whereYear('created_at', $year))
+            ->when($year, fn ($query) => $query->where('applicant_year', $year))
             ->get();
         $area =  \App\Models\Area::find($area_id)?->area_name ; 
         $category = \App\Models\Category::find($category_id)?->category_name;
@@ -94,19 +96,93 @@ class PrintReportController extends Controller
 
         $area_id = $request->query('area_id');
         $category_id = $request->query('category_id');
-        $year = $request->query('year'); 
+        $year = $request->query('year');
         $date = $request->query('date');
-        // Fetch filtered applicants based on the query parameters
-        $payments = Payment::query()
-            ->whereHas('applicant', function ($query) use($area_id, $category_id,$year,$date) {
-              return  $query->when($area_id, fn ($query) => $query->where('area_id', $area_id))
-            ->when($category_id, fn ($query) => $query->where('category_id', $category_id))
-            ->when($date, fn ($query) => $query->whereDate('updated_at', $date))
-            ->when($year, fn ($query) => $query->whereYear('created_at', $year));
-            })->get();
-        $area =  \App\Models\Area::find($area_id)?->area_name ; 
-        $category = \App\Models\Category::find($category_id)?->category_name;
-        return view('reports.summery_application_report', compact('payments', 'area', 'category', 'year'));
+
+        // সফল Payment ও Refund সংগ্রহ
+        $paymentInfos = PaymentInfo::query()
+            ->where('status', 'success')
+            ->whereHas('applicant', function ($query) use (
+                $area_id,
+                $category_id,
+                $year
+            ) {
+                $query
+                    ->when($area_id, fn ($q) => $q->where('area_id', $area_id))
+                    ->when($category_id, fn ($q) => $q->where('category_id', $category_id))
+                    ->when($year, fn ($q) => $q->where('applicant_year', $year));
+            })
+            ->when($date, fn ($query) => $query->whereDate('payment_date', $date))
+            ->with(['applicant', 'items'])
+            ->orderBy('applicant_id')
+            ->get();
+
+        // Applicant অনুযায়ী একটি Row তৈরি
+        $payments = $paymentInfos
+            ->groupBy('applicant_id')
+            ->map(function ($transactions) {
+
+                $applicant = $transactions->first()->applicant;
+
+                // নির্দিষ্ট Fee Type-এর মোট হিসাব
+                $sumItem = function (string $type, string $feeType) use ($transactions) {
+                    return $transactions
+                        ->where('type', $type)
+                        ->flatMap(fn ($payment) => $payment->items)
+                        ->where('fee_type', $feeType)
+                        ->sum('amount');
+                };
+
+                // Payment
+                $fee = $sumItem('payment', 'application_fee');
+
+                $yearlyFee = $sumItem('payment', 'yearly_fee');
+
+                $securityFee = $sumItem('payment', 'security_fee');
+
+                // Refund
+                $yearlyFeeRefund = $sumItem('refund', 'yearly_fee_refund');
+
+                // আপনার migration comment অনুযায়ী security_refund
+                $securityFeeRefund = $sumItem('refund', 'security_refund');
+
+                // বার্ষিক ফি - বার্ষিক ফি ফেরত
+                $yearlyFeePaid = $yearlyFee - $yearlyFeeRefund;
+
+                // সব সফল Payment - সব সফল Refund
+                $totalPayment = $transactions
+                    ->where('type', 'payment')
+                    ->sum('total_amount');
+
+                $totalRefund = $transactions
+                    ->where('type', 'refund')
+                    ->sum('total_amount');
+
+                $totalPaid = $totalPayment - $totalRefund;
+
+                return (object) [
+                    'applicant' => $applicant,
+                    'fee' => $fee,
+                    'yearly_fee' => $yearlyFee,
+                    'yearly_fee_refund' => $yearlyFeeRefund,
+                    'yearly_fee_paid' => $yearlyFeePaid,
+                    'security_fee' => $securityFee,
+                    'security_fee_refund' => $securityFeeRefund,
+                    'total_paid' => $totalPaid,
+                ];
+            })
+            ->values();
+
+        $area = Area::find($area_id)?->area_name;
+        $category = Category::find($category_id)?->category_name;
+
+        return view('reports.summery_application_report', compact(
+            'payments',
+            'area',
+            'category',
+            'year',
+            'date'
+        ));
 
     }
 
