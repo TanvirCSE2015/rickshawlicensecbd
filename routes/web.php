@@ -5,6 +5,8 @@ use App\Http\Controllers\ApplicantController;
 use App\Http\Controllers\PrintReportController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\PaymentController;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 
 Route::get('/',        [ApplicantController::class, 'home'])->name('home');
 Route::get('/apply',   [ApplicantController::class, 'create'])->name('applicant.create');
@@ -22,7 +24,11 @@ Route::get('/application/print', [ApplicantController::class, 'print'])->name('a
 Route::post('/applicant/{applicant}/yearly-fee/payment', [
     ApplicantController::class,
     'payYearlyFee'
-])->name('applicant.yearly-fee.payment');
+])->middleware('throttle:6,1')->name('applicant.yearly-fee.payment');
+Route::post('/applicant/{applicant}/application-fee/payment', [
+    ApplicantController::class,
+    'payApplicationFee'
+])->middleware('throttle:6,1')->name('applicant.application-fee.payment');
 
 
 //Receipt Routes
@@ -61,3 +67,22 @@ Route::get('/payments/fail', [PaymentController::class, 'failure'])
 
 Route::get('/payments/cancel', [PaymentController::class, 'cancel'])
     ->name('payments.cancel');
+
+
+
+
+Route::get('/reconcile', function () {
+
+    $lock = Cache::lock('payments-reconcile', 240);                      // never two runs at once
+    if (! $lock->get()) {
+        return response('busy');
+    }
+
+    try {
+        set_time_limit(120);
+        Artisan::call('payments:reconcile');
+        return response(trim(Artisan::output()));
+    } finally {
+        $lock->release();
+    }
+})->middleware('throttle:6,1');

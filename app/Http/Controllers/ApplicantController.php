@@ -19,6 +19,9 @@ use Throwable;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Http\Client\ConnectionException;
+use Carbon\Carbon;
 
 class ApplicantController extends Controller
 {
@@ -114,10 +117,11 @@ class ApplicantController extends Controller
             'email.max'   => 'ইমেইল সর্বোচ্চ ২৫৫ অক্ষর হতে পারে।',
 
             'nid_no.required' => 'NID নম্বর দিন।',
-            'nid_no.unique'   => 'এই NID দিয়ে ইতোমধ্যেই আবেদন করা হয়েছে।',
+            'nid_no.unique'   => 'এই NID দিয়ে ইতোমধ্যেই আবেদন করা হয়েছে। আবেদন ফি বাকি থাকলে "আবেদনের অবস্থা" পেজ থেকে পরিশোধ করুন।',
+
 
             'phone.required'  => 'মোবাইল নম্বর দিন।',
-            'phone.unique'    => 'এই মোবাইল নম্বর দিয়ে ইতোমধ্যে আবেদন করা হয়েছে।',
+            'phone.unique'    => 'এই মোবাইল নম্বর দিয়ে ইতোমধ্যে আবেদন করা হয়েছে। আবেদন ফি বাকি থাকলে "আবেদনের অবস্থা" পেজ থেকে পরিশোধ করুন।',
             'phone.digits_between' => 'মোবাইল নম্বর অবশ্যই ১০ থেকে ১১ ডিজিটের হতে হবে।',
 
             'applicant_image.required' => 'আবেদনকারীর ছবি আপলোড করুন।',
@@ -190,18 +194,15 @@ class ApplicantController extends Controller
                 'applicant_id' => $applicant->id,
                 'error' => $e->getMessage(),
             ]);
-            // Remove the application and its uploaded files
+            // Mark the attempts that never reached the gateway as failed, but KEEP the applicant:
+            // they can pay from the status page.
             DB::table('gateway_payment_attempts')
                 ->where('applicant_id', $applicant->id)->where('status', 'pending')
+                ->whereNull('transaction_token')
                 ->update(['status' => 'failed', 'updated_at' => now()]);
-            // $this->discardApplicant($applicant);
-            $applicant->discardUnpaid();
 
-            return redirect()->back()
-                ->withInput($request->except([
-                    'applicant_image', 'citizen_certificate_image', 'category_proof_image', 'nid_image',
-                ]))
-                ->with('error', 'পেমেন্ট শুরু করা যায়নি, তাই আপনার আবেদনটি সংরক্ষণ করা হয়নি। অনুগ্রহ করে আবার আবেদন করুন।');
+            return redirect()->route('applicant.status')
+                ->with('error', 'আপনার আবেদন সংরক্ষিত হয়েছে, কিন্তু পেমেন্ট শুরু করা যায়নি। এনআইডি বা মোবাইল নম্বর দিয়ে অনুসন্ধান করে আবেদন ফি পরিশোধ করুন।');
         }
     }
     // public function search(Request $request)
@@ -477,18 +478,70 @@ class ApplicantController extends Controller
             ]);
         }
     }
-    public function payYearlyFee(Request $request,Applicant $applicant)
+    public function payApplicationFee(Request $request, Applicant $applicant)
     {
-        // NEW: only approved applications can pay (adjust to your rule)
-        if ($applicant->status !== 'selected') {
-            return $this->fail($request, 'আপনার আবেদনটি এখনো নির্বাচিত হয় নি ।');
+        // Same stage an applicant is in before any payment (the edit page also allows 'pending')
+        if ($applicant->status !== 'pending') {
+            return $this->fail($request, 'এই আবেদনের জন্য আবেদন ফি প্রদান করা যাবে না।');
         }
 
-        // NEW: block a second payment
+        if ($applicant->hasPaid('application_fee')) {
+            return $this->fail($request, 'আবেদন ফি ইতোমধ্যে পরিশোধ করা হয়েছে।');
+        }
+
+        $fee = (int) (ApplicationSetting::latest()->first()->application_fee ?? 0);
+        if ($fee <= 0) {
+            return $this->fail($request, 'পেমেন্টের পরিমাণ সঠিক নয়।');
+        }
+
+        // One request at a time per applicant (double-click, two tabs)
+        $lock = Cache::lock('app-fee-pay-' . $applicant->id, 60);
+        if (!$lock->get()) {
+            return $this->fail($request, 'পেমেন্ট প্রক্রিয়াধীন আছে, কিছুক্ষণ অপেক্ষা করুন।');
+        }
+
+        try {
+            $applicant->refresh();   // re-check after taking the lock
+            if ($applicant->hasPaid('application_fee')) {
+                return $this->fail($request, 'আবেদন ফি ইতোমধ্যে পরিশোধ করা হয়েছে।');
+            }
+
+            $svc  = app(JanataPayService::class);
+            if ($msg = $this->openAttemptBlock($svc, $applicant->id, 'application_fee')) {
+                return $this->fail($request, $msg);
+            }
+
+            $paymentUrl = $svc->startPayment(
+                applicantId: $applicant->id,
+                paymentType: 'application_fee',
+                amount: $fee,
+                createdBy: null,
+            );
+
+            return $request->expectsJson()
+                ? response()->json(['redirect' => $paymentUrl])
+                : redirect()->away($paymentUrl);
+
+        } catch (ConnectionException $e) {
+            Log::warning('Application fee retry: gateway unreachable', ['applicant_id' => $applicant->id]);
+            return $this->fail($request, 'গেটওয়ে এই মুহূর্তে পাওয়া যাচ্ছে না। কিছুক্ষণ পরে চেষ্টা করুন।', 503);
+        } catch (Throwable $e) {
+            Log::error('Application fee retry failed', ['applicant_id' => $applicant->id, 'error' => $e->getMessage()]);
+            return $this->fail($request, 'পেমেন্ট শুরু করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।', 500);
+        } finally {
+            $lock->release();
+        }
+    }
+    public function payYearlyFee(Request $request, Applicant $applicant)
+    {
+        if ($applicant->status !== 'selected') {
+            return $this->fail($request, 'আপনার আবেদনটি এখনো নির্বাচিত হয় নি ।');
+        }
+
         if ($applicant->hasPaid('yearly_fee')) {
             return $this->fail($request, 'বার্ষিক ফি ইতোমধ্যে পরিশোধ করা হয়েছে।');
         }
-        // Load the latest application settings.
+
         $settings = ApplicationSetting::latest()->first()->licenseFeeBreakdown();
 
         if (!$settings) {
@@ -499,8 +552,26 @@ class ApplicantController extends Controller
             return $this->fail($request, 'পেমেন্টের পরিমাণ সঠিক নয়।');
         }
 
+        // One request at a time per applicant (double-click, two tabs)
+        $lock = Cache::lock('license-fee-pay-' . $applicant->id, 60);
+        if (!$lock->get()) {
+            return $this->fail($request, 'পেমেন্ট প্রক্রিয়াধীন আছে, কিছুক্ষণ অপেক্ষা করুন।');
+        }
+
         try {
-            $paymentUrl = app(JanataPayService::class)->startPayment(
+            // re-check after taking the lock: another request may have finished meanwhile
+            $applicant->refresh();
+            if ($applicant->status !== 'selected' || $applicant->hasPaid('yearly_fee')) {
+                return $this->fail($request, 'বার্ষিক ফি ইতোমধ্যে পরিশোধ করা হয়েছে।');
+            }
+
+            $svc = app(JanataPayService::class);
+
+            if ($msg = $this->openAttemptBlock($svc, $applicant->id, 'license_fee')) {
+                return $this->fail($request, $msg);
+            }
+
+            $paymentUrl = $svc->startPayment(
                 applicantId: $applicant->id,
                 paymentType: 'license_fee',
                 amount: (int) round($settings['total']),
@@ -509,19 +580,56 @@ class ApplicantController extends Controller
             );
 
             return $request->expectsJson()
-            ? response()->json(['redirect' => $paymentUrl])    // JavaScript sends the browser to JanataPay
-            : redirect()->away($paymentUrl); 
+                ? response()->json(['redirect' => $paymentUrl])
+                : redirect()->away($paymentUrl);
 
+        } catch (ConnectionException $e) {
+            Log::warning('License fee: gateway unreachable', ['applicant_id' => $applicant->id]);
+            return $this->fail($request, 'গেটওয়ে এই মুহূর্তে পাওয়া যাচ্ছে না। কিছুক্ষণ পরে চেষ্টা করুন।', 503);
         } catch (Throwable $e) {
-
             Log::error('JanataPay yearly fee payment initiation failed', [
                 'applicant_id' => $applicant->id,
-                'amount' => (int) round($settings['total']),
-                'error' => $e->getMessage(),
+                'amount'       => (int) round($settings['total']),
+                'error'        => $e->getMessage(),
             ]);
-
-           return $this->fail($request, 'পেমেন্ট শুরু করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।', 500);
+            return $this->fail($request, 'পেমেন্ট শুরু করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।', 500);
+        } finally {
+            $lock->release();
         }
+    }
+    /**
+     * Returns a message if an earlier attempt of this type should stop a new payment, otherwise null.
+     */
+    private function openAttemptBlock(JanataPayService $svc, int $applicantId, string $paymentType): ?string
+    {
+        $open = DB::table('gateway_payment_attempts')
+            ->where('applicant_id', $applicantId)
+            ->where('payment_type', $paymentType)
+            ->where('status', 'pending')
+            ->whereNotNull('transaction_token')
+            ->get();
+
+        foreach ($open as $o) {
+            $created = Carbon::parse($o->created_at);
+
+            // very recent: the customer may still be on the gateway page
+            if ($created->gt(now()->subMinutes(15))) {
+                return 'আপনার আগের পেমেন্ট যাচাই চলছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।';
+            }
+
+            // older: ask the gateway before letting the customer pay again
+            $r = $svc->verifyAndSave($o->reference_id);
+            if ($r['status'] === 'success') {
+                return 'আপনার আগের পেমেন্টটি সফল হয়েছে। পেজ রিফ্রেশ করে আবার অনুসন্ধান করুন।';
+            }
+
+            $code = (string) DB::table('gateway_payment_attempts')->where('id', $o->id)->value('gateway_status_code');
+            if ($code === '1002' && $created->gt(now()->subHours(2))) {
+                return 'ব্যাংক থেকে নিশ্চিতকরণের অপেক্ষায় আছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।';
+            }
+        }
+
+        return null;
     }
     private function fail(Request $request, string $message, int $status = 422)
     {

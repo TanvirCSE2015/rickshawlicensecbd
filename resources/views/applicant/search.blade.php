@@ -100,7 +100,49 @@
         </div>
     </div>
 </section>
-@if ($applicant->status === 'selected' && !$yearlyFeePaid)
+@if (!$applicationFeePaid && $applicant->status === 'pending' && \Carbon\Carbon::parse($settings->app_expire_date)->greaterThanOrEqualTo(today()))
+    <section class="app-card mb-4" id="applicationFeeBox">
+        <div class="card-head">
+            <div class="icon-chip gold"><svg class="ic">
+                    <use href="#i-cash" />
+                </svg></div>
+            <div>
+                <h3>আবেদন ফি প্রদান</h3><span class="en-sub">Application Fee Payment</span>
+            </div>
+            <div class="ms-auto d-none d-sm-block"><span class="badge-pending"><svg class="ic">
+                        <use href="#i-hourglass" />
+                    </svg>পরিশোধ বাকি</span></div>
+        </div>
+        <div class="card-pad">
+            <div class="row g-4">
+                <div class="col-12 col-lg-7">
+                    <div class="fee-row"><span>আবেদন ফি</span><span
+                            class="amt">{{ number_format($settings->application_fee ?? 0, 2) }}/-</span></div>
+                    <div class="fee-total"><span class="fw-semibold">সর্বমোট প্রদেয়</span><span class="amt">৳
+                            {{ number_format($settings->application_fee ?? 0, 2) }}/-</span></div>
+                </div>
+                <div class="col-12 col-lg-5">
+                    <div class="fee-summary h-100 d-flex flex-column justify-content-center text-center">
+                        <p class="mb-3 fw-semibold">আপনার আবেদনের ফি এখনো পরিশোধ হয়নি। আবেদন সম্পন্ন করতে ফি পরিশোধ করুন।</p>
+                        <form method="POST" action="{{ route('applicant.application-fee.payment', $applicant->id) }}" data-ajax>
+                            @csrf
+                            <button type="submit" class="btn btn-gold btn-lg-cta w-100">
+                                <svg class="ic">
+                                    <use href="#i-lock" />
+                                </svg><span>আবেদন ফি পরিশোধ করুন</span>
+                            </button>
+                        </form>
+                        <div class="alert alert-danger text-start mt-3 mb-0 d-none" data-form-alert role="alert"></div>
+                        <p class="secure-note mt-2 mb-0"><svg class="ic text-success me-1">
+                                <use href="#i-shield" />
+                            </svg>জনতা পেমেন্ট গেটওয়ে</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+@endif
+@if ($applicant->status === 'selected' && !$yearlyFeePaid && \Carbon\Carbon::parse($settings->app_expire_date)->greaterThanOrEqualTo(today()))
     <!-- Yearly fee box: enabled when confirmed -->
     <section class="app-card mb-4" id="yearlyFeeBox">
         <div class="card-head">
