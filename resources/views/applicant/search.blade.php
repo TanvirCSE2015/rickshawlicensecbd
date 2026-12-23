@@ -1,3 +1,74 @@
+<style>
+    .pay-confirm {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        width: 100%;
+        margin: 0 0 14px;
+        padding: 14px 16px;
+        text-align: left;
+        background: #FFF7ED;
+        border: 2px solid #FDBA74;
+        border-radius: 12px;
+        cursor: pointer;
+        font-size: .95rem;
+        font-weight: 600;
+        line-height: 1.75;
+        color: #7C2D12;
+        transition: border-color .15s, background-color .15s, box-shadow .15s;
+    }
+
+    .pay-confirm .form-check-input {
+        flex-shrink: 0;
+        width: 1.7rem;
+        height: 1.7rem;
+        margin: .1rem 0 0;
+        border: 2px solid #C2410C;
+        cursor: pointer;
+    }
+
+    .pay-confirm .form-check-input:checked {
+        background-color: #16834A;
+        border-color: #16834A;
+    }
+
+    /* ticked */
+    .pay-confirm:has(input:checked) {
+        background: #F0FDF4;
+        border-color: #16834A;
+        color: #14532D;
+    }
+
+    /* clicked Pay without ticking */
+    .pay-confirm:has(input:user-invalid) {
+        background: #FEF2F2;
+        border-color: #DC2626;
+        box-shadow: 0 0 0 4px rgba(220, 38, 38, .15);
+        animation: payConfirmShake .35s;
+    }
+
+    @keyframes payConfirmShake {
+
+        0%,
+        100% {
+            transform: translateX(0);
+        }
+
+        25% {
+            transform: translateX(-6px);
+        }
+
+        75% {
+            transform: translateX(6px);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .pay-confirm:has(input:user-invalid) {
+            animation: none;
+        }
+    }
+</style>
 @php
     $feeLabels = ['application_fee' => 'আবেদন ফি', 'yearly_fee' => 'বার্ষিক ফি', 'security_fee' => 'জামানত', 'tax' => 'কর', 'security_refund' => 'জামানত ফেরত', 'yearly_fee_refund' => 'বার্ষিক ফি ফেরত'];
 @endphp
@@ -101,7 +172,7 @@
     </div>
 </section>
 {{-- Notice from the office (applicants.note) --}}
-@if (filled($applicant->note) && $applicant->status =='pending')
+@if (filled($applicant->note) && $applicant->status == 'pending')
     <style>
         .notice-box {
             background: #FFF7ED;
@@ -111,10 +182,19 @@
             box-shadow: 0 10px 28px rgba(234, 88, 12, .25);
             animation: noticeGlow 2s ease-out 3;
         }
+
         @keyframes noticeGlow {
-            0%   { box-shadow: 0 0 0 0 rgba(234, 88, 12, .55), 0 10px 28px rgba(234, 88, 12, .25); }
-            70%  { box-shadow: 0 0 0 16px rgba(234, 88, 12, 0), 0 10px 28px rgba(234, 88, 12, .25); }
-            100% { box-shadow: 0 0 0 0 rgba(234, 88, 12, 0), 0 10px 28px rgba(234, 88, 12, .25); }
+            0% {
+                box-shadow: 0 0 0 0 rgba(234, 88, 12, .55), 0 10px 28px rgba(234, 88, 12, .25);
+            }
+
+            70% {
+                box-shadow: 0 0 0 16px rgba(234, 88, 12, 0), 0 10px 28px rgba(234, 88, 12, .25);
+            }
+
+            100% {
+                box-shadow: 0 0 0 0 rgba(234, 88, 12, 0), 0 10px 28px rgba(234, 88, 12, .25);
+            }
         }
 
         .notice-head {
@@ -125,6 +205,7 @@
             background: linear-gradient(90deg, #C2410C, #EA580C);
             color: #fff;
         }
+
         .notice-icon {
             position: relative;
             flex-shrink: 0;
@@ -136,7 +217,12 @@
             background: rgba(255, 255, 255, .22);
             color: #fff;
         }
-        .notice-icon .ic { width: 25px; height: 25px; }
+
+        .notice-icon .ic {
+            width: 25px;
+            height: 25px;
+        }
+
         .notice-icon::after {
             content: "";
             position: absolute;
@@ -145,9 +231,17 @@
             border: 2px solid rgba(255, 255, 255, .8);
             animation: noticeRing 1.8s ease-out infinite;
         }
+
         @keyframes noticeRing {
-            0%   { transform: scale(1);   opacity: .9; }
-            100% { transform: scale(1.7); opacity: 0; }
+            0% {
+                transform: scale(1);
+                opacity: .9;
+            }
+
+            100% {
+                transform: scale(1.7);
+                opacity: 0;
+            }
         }
 
         .notice-head h3 {
@@ -157,6 +251,7 @@
             color: #fff;
             line-height: 1.3;
         }
+
         .notice-sub {
             display: block;
             font-size: .75rem;
@@ -164,6 +259,7 @@
             letter-spacing: .18em;
             color: rgba(255, 255, 255, .85);
         }
+
         .notice-pill {
             margin-left: auto;
             background: #fff;
@@ -185,20 +281,40 @@
         }
 
         @media (max-width: 575px) {
-            .notice-head { padding: 12px 16px; gap: 12px; }
-            .notice-head h3 { font-size: 1.1rem; }
-            .notice-pill { display: none; }
-            .notice-body { padding: 16px 18px 18px; font-size: 1.02rem; }
+            .notice-head {
+                padding: 12px 16px;
+                gap: 12px;
+            }
+
+            .notice-head h3 {
+                font-size: 1.1rem;
+            }
+
+            .notice-pill {
+                display: none;
+            }
+
+            .notice-body {
+                padding: 16px 18px 18px;
+                font-size: 1.02rem;
+            }
         }
+
         @media (prefers-reduced-motion: reduce) {
-            .notice-box, .notice-icon::after { animation: none; }
+
+            .notice-box,
+            .notice-icon::after {
+                animation: none;
+            }
         }
     </style>
 
     <section class="notice-box mb-4" role="region" aria-label="নোটিশ">
         <div class="notice-head">
             <div class="notice-icon">
-                <svg class="ic"><use href="#i-alert" /></svg>
+                <svg class="ic">
+                    <use href="#i-alert" />
+                </svg>
             </div>
             <div>
                 <h3>গুরুত্বপূর্ণ নোটিশ</h3>
@@ -232,9 +348,21 @@
                 </div>
                 <div class="col-12 col-lg-5">
                     <div class="fee-summary h-100 d-flex flex-column justify-content-center text-center">
-                        <p class="mb-3 fw-semibold">আপনার আবেদনের ফি এখনো পরিশোধ হয়নি। আবেদন সম্পন্ন করতে ফি পরিশোধ করুন।</p>
-                        <form method="POST" action="{{ route('applicant.application-fee.payment', $applicant->id) }}" data-ajax>
+                        <p class="mb-3 fw-semibold">আপনার আবেদনের ফি এখনো পরিশোধ হয়নি। আবেদন সম্পন্ন করতে ফি পরিশোধ করুন।
+                        </p>
+                        <form method="POST" action="{{ route('applicant.application-fee.payment', $applicant->id) }}"
+                            data-ajax>
                             @csrf
+                            <label class="pay-confirm" for="agreeApplication">
+                                <input type="checkbox" class="form-check-input" id="agreeApplication" name="agree" value="1"
+                                    required
+                                    oninvalid="this.setCustomValidity('অনুগ্রহ করে শর্তাবলিতে সম্মতি দিয়ে বক্সটি টিক দিন।')"
+                                    onchange="this.setCustomValidity('')">
+                                <span>লাইসেন্স কার্ড ও নম্বর প্লেট সংগ্রহের সময় আবেদন সংক্রান্ত সকল মূল কাগজপত্র প্রদর্শন
+                                    করতে হবে। প্রদর্শিত মূল কাগজপত্র যাচাইয়ে কোনো তথ্যের অসংগতি বা ভুল প্রমাণিত হলে
+                                    সংশ্লিষ্ট লাইসেন্স বাতিল করা হবে। উপরোক্ত শর্তাবলিতে সম্মত না হলে কোনো অর্থ পরিশোধ না
+                                    করার জন্য অনুরোধ করা হল।</span>
+                            </label>
                             <button type="submit" class="btn btn-gold btn-lg-cta w-100">
                                 <svg class="ic">
                                     <use href="#i-lock" />
@@ -292,10 +420,20 @@
                         <p class="mb-3 fw-semibold">আপনার আবেদন অনুমোদিত হয়েছে। লাইসেন্স সক্রিয় করতে
                             বার্ষিক ও নিরাপত্তা ফি ভ্যাট সহ পরিশোধ করুন।</p>
                         <!-- <button type="button" class="btn btn-gold btn-lg-cta w-100" id="payYearlyBtn"><svg class="ic">
-                                <use href="#i-lock" />
-                            </svg>পরিশোধ করুন</button> -->
+                                        <use href="#i-lock" />
+                                    </svg>পরিশোধ করুন</button> -->
                         <form method="POST" action="{{ route('applicant.yearly-fee.payment', $applicant->id) }}" data-ajax>
                             @csrf
+                            <label class="pay-confirm" for="agreeYearly">
+                                <input type="checkbox" class="form-check-input" id="agreeYearly" name="agree" value="1"
+                                    required
+                                    oninvalid="this.setCustomValidity('অনুগ্রহ করে শর্তাবলিতে সম্মতি দিয়ে বক্সটি টিক দিন।')"
+                                    onchange="this.setCustomValidity('')">
+                                <span>লাইসেন্স কার্ড ও নম্বর প্লেট সংগ্রহের সময় আবেদন সংক্রান্ত সকল মূল কাগজপত্র প্রদর্শন
+                                    করতে হবে। প্রদর্শিত মূল কাগজপত্র যাচাইয়ে কোনো তথ্যের অসংগতি বা ভুল প্রমাণিত হলে
+                                    সংশ্লিষ্ট লাইসেন্স বাতিল করা হবে। উপরোক্ত শর্তাবলিতে সম্মত না হলে কোনো অর্থ পরিশোধ না
+                                    করার জন্য অনুরোধ করা হল।</span>
+                            </label>
                             <button type="submit" class="btn btn-gold btn-lg-cta w-100" id="payYearlyBtn">
                                 <svg class="ic">
                                     <use href="#i-lock" />
@@ -345,14 +483,18 @@
 @if ($applicationFeePaid || $yearlyFeePaid)
     <section class="app-card mb-4">
         <div class="card-head">
-            <div class="icon-chip"><svg class="ic"><use href="#i-history" /></svg></div>
+            <div class="icon-chip"><svg class="ic">
+                    <use href="#i-history" />
+                </svg></div>
             <div>
                 <h3>পেমেন্টের অবস্থা</h3><span class="en-sub">Payment Status</span>
             </div>
             <div class="ms-auto">
-                <a href="{{ route('applicant.receipt', ['app_id' => $applicant->id]) }}"
-                   target="_blank" class="btn btn-green btn-sm">
-                    <svg class="ic"><use href="#i-download" /></svg>রশিদ প্রিন্ট করুন
+                <a href="{{ route('applicant.receipt', ['app_id' => $applicant->id]) }}" target="_blank"
+                    class="btn btn-green btn-sm">
+                    <svg class="ic">
+                        <use href="#i-download" />
+                    </svg>রশিদ প্রিন্ট করুন
                 </a>
             </div>
         </div>
@@ -360,19 +502,25 @@
             @if ($applicationFeePaid)
                 <div class="fee-row">
                     <span>আবেদন ফি</span>
-                    <span class="status-paid"><svg class="ic"><use href="#i-check-circle" /></svg>পরিশোধিত</span>
+                    <span class="status-paid"><svg class="ic">
+                            <use href="#i-check-circle" />
+                        </svg>পরিশোধিত</span>
                 </div>
             @endif
             @if ($yearlyFeePaid)
                 <div class="fee-row">
                     <span>লাইসেন্স ফি <span class="text-muted small">(বার্ষিক ফি, নিরাপত্তা ফি ও ভ্যাট)</span></span>
-                    <span class="status-paid"><svg class="ic"><use href="#i-check-circle" /></svg>পরিশোধিত</span>
+                    <span class="status-paid"><svg class="ic">
+                            <use href="#i-check-circle" />
+                        </svg>পরিশোধিত</span>
                 </div>
             @endif
 
             @if ($hasRefund)
                 <p class="text-muted small mt-3 mb-0">
-                    <svg class="ic me-1"><use href="#i-info" /></svg>ফেরতের তথ্য রশিদে দেখুন।
+                    <svg class="ic me-1">
+                        <use href="#i-info" />
+                    </svg>ফেরতের তথ্য রশিদে দেখুন।
                 </p>
             @endif
         </div>
